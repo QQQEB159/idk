@@ -192,7 +192,7 @@ class FlxAnimateFrames extends FlxAtlasFrames
 		return false;
 	}
 
-	inline function _hasExactSymbol(name:String):Bool
+	function _hasExactSymbol(name:String):Bool   // 不能用 inline：Haxe 要求 inline 函数只有一个 return 结尾
 	{
 		if (_symbolDictionary == null)
 			return false;
