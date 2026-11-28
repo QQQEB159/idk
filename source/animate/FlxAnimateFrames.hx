@@ -110,14 +110,29 @@ class FlxAnimateFrames extends FlxAtlasFrames
 		{
 			return dictionary.get(name);
 		}
-		else
+
+		// 【oot-fix v7】先按完整名在符号表里找，命中就以完整名为键存起来。
+		// 原版这里只认 dictionary / _isInlined 分支，运行期表被清空后按完整名查不到，
+		// 于是掉进下面的短名兜底，把 "Duplicate Items Folder/Symbol 25" 顶成顶层 "Symbol 25"。
+		if (_symbolDictionary != null)
 		{
-			if (name.contains("/")) // Look for the shortcut name if the symbol is contained in a folder
+			for (i in 0..._symbolDictionary.length)
 			{
-				final shortcut:String = name.split("/").pop();
-				if (dictionary.exists(shortcut))
-					return dictionary.get(shortcut);
+				var data = _symbolDictionary[i];
+				if (data.SN == name)
+				{
+					var tl = new Timeline(data.TL, this, name);
+					return setSymbol(name, new SymbolItem(tl));
+				}
 			}
+		}
+
+		// 只有当完整名在整个符号表里确实不存在时，才允许短名兜底
+		if (!_hasExactSymbol(name) && name.contains("/"))
+		{
+			final shortcut:String = name.split("/").pop();
+			if (dictionary.exists(shortcut))
+				return dictionary.get(shortcut);
 		}
 
 		if (_isInlined)
@@ -164,7 +179,7 @@ class FlxAnimateFrames extends FlxAtlasFrames
 	 */
 	public function existsSymbol(name:String):Bool
 	{
-		final existsBasic:Bool = dictionary.exists(name);
+		final existsBasic:Bool = dictionary.exists(name) || _hasExactSymbol(name);
 		if (existsBasic)
 			return true;
 
@@ -174,6 +189,18 @@ class FlxAnimateFrames extends FlxAtlasFrames
 			return dictionary.exists(shortcut);
 		}
 
+		return false;
+	}
+
+	function _hasExactSymbol(name:String):Bool   // 不能用 inline：Haxe 要求 inline 函数只有一个 return 结尾
+	{
+		if (_symbolDictionary == null)
+			return false;
+		for (i in 0..._symbolDictionary.length)
+		{
+			if (_symbolDictionary[i].SN == name)
+				return true;
+		}
 		return false;
 	}
 
@@ -409,7 +436,9 @@ class FlxAnimateFrames extends FlxAtlasFrames
 		frames.matrix = (stageInstance != null) ? stageInstance.MX.toMatrix() : new FlxMatrix();
 
 		// clear the temp data crap
-		frames._symbolDictionary = null;
+		// 【oot-fix v7】_symbolDictionary 不能清：运行期还要靠它按完整名解析符号，
+		// 清了以后带 folder 前缀的符号就会走短名兜底、被同名顶层符号顶掉。
+		// frames._symbolDictionary = null;
 		frames._libraryList = [];
 		frames._settings = null;
 

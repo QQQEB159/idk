@@ -15,6 +15,8 @@ class Layer implements IFlxDestroyable
 	public var name:String;
 	public var layerType:LayerType;
 	public var parentLayer:Null<Layer>;
+	
+	public var startIndex:Int = 0; 
 
 	var frameIndices:Null<Array<Int>>;
 
@@ -28,11 +30,6 @@ class Layer implements IFlxDestroyable
 		this.layerType = NORMAL;
 	}
 
-	/**
-	 * Applies a function to all the keyframes of the layer.
-	 *
-	 * @param callback The ``Frame->Void`` function to call for all the existing keyframes.
-	 */
 	public function forEachFrame(callback:Frame->Void)
 	{
 		if (frames != null)
@@ -42,15 +39,13 @@ class Layer implements IFlxDestroyable
 		}
 	}
 
-	/**
-	 * Returns a frame of the layer at a specific index.
-	 *
-	 * @param index Index of the frame.
-	 * @return		The ``Frame`` found at the index, null if it doesn't exist.
-	 */
 	public function getFrameAtIndex(index:Int):Null<Frame>
 	{
 		index = FlxMath.maxInt(index, 0);
+		
+		// 【PE 逻辑修复】减去图层起始偏移量，确保 296 变成 0
+		index = FlxMath.maxInt(index - startIndex, 0);
+		
 		if (index > (frameCount - 1))
 			return null;
 
@@ -58,16 +53,10 @@ class Layer implements IFlxDestroyable
 		return frames[frameIndex];
 	}
 
-	/**
-	 * Sets the frame of the layer at a specific index as a keyframe.
-	 * While keeping all the previous elements stored at the frame.
-	 *
-	 * @param index Index of the new keyframe.
-	 */
 	public function setKeyframe(index:Int)
 	{
 		var lastFrame = getFrameAtIndex(index);
-		if (lastFrame == null || lastFrame.index == index) // already is a keyframe or doesnt exist
+		if (lastFrame == null || lastFrame.index == index)
 			return;
 
 		setBlankKeyframe(index);
@@ -77,11 +66,6 @@ class Layer implements IFlxDestroyable
 		keyframe.name = lastFrame.name;
 	}
 
-	/**
-	 * Sets the frame of the layer at a specific index as an empty keyframe.
-	 *
-	 * @param index Index of the new keyframe.
-	 */
 	public function setBlankKeyframe(index:Int)
 	{
 		var lastFrame = getFrameAtIndex(index);
@@ -98,15 +82,6 @@ class Layer implements IFlxDestroyable
 			frameIndices[index + i] = frames.length - 1;
 	}
 
-	/**
-	 * Returns the bounds of the layer at a specific frame index.
-	 *
-	 * @param frameIndex			The frame index where to calculate the bounds from.
-	 * @param rect					Optional, the rectangle used to input the final calculated values.
-	 * @param matrix				Optional, the matrix to apply to the bounds calculation.
-	 * @param includeFilters		Optional, if to include filtered bounds in the calculation or use the unfilitered ones (true to Flash's bounds).
-	 * @return						A ``FlxRect`` with the layer's bounds at an index, empty if no elements were found.
-	 */
 	public function getBounds(frameIndex:Int, ?rect:FlxRect, ?matrix:FlxMatrix, ?includeFilters:Bool = true, ?useCachedBounds:Bool = false):FlxRect
 	{
 		rect ??= FlxRect.get();
@@ -134,11 +109,16 @@ class Layer implements IFlxDestroyable
 	function _loadJson(layer:LayerJson, parent:FlxAnimateFrames, ?layerIndex:Int, ?layers:Array<Layer>):Void
 	{
 		this.name = layer.LN;
+		
+		if (layer.FR != null && layer.FR.length > 0)
+		{
+			this.startIndex = layer.FR[0].I;
+		}
 
 		var clippedBy:Null<String> = layer.Clpb;
 		var isMasked:Bool = clippedBy != null;
 
-		if (isMasked && layerIndex != null && layers != null) // Set clipped by
+		if (isMasked && layerIndex != null && layers != null)
 		{
 			var i = layerIndex - 1;
 			var foundLayer:Bool = false;
@@ -162,7 +142,7 @@ class Layer implements IFlxDestroyable
 				visible = false;
 			}
 		}
-		else // Set other layer types
+		else
 		{
 			final type:Null<String> = layer.LT;
 			this.layerType = type != null ? switch (type)
@@ -173,7 +153,6 @@ class Layer implements IFlxDestroyable
 			} : NORMAL;
 		}
 
-		// Set clipper
 		if (this.layerType == CLIPPER)
 			visible = false;
 
@@ -193,7 +172,6 @@ class Layer implements IFlxDestroyable
 		if (!isMasked)
 			return;
 
-		// Add settings from parent frames
 		var _cacheOnLoad:Bool = false;
 		@:privateAccess {
 			if (parent != null && parent._settings != null)
@@ -208,8 +186,7 @@ class Layer implements IFlxDestroyable
 			frame._dirty = true;
 			frame._requireBake = true;
 
-			// Cache all frames on start, if set by the settings
-			if (_cacheOnLoad) // TODO: fix some size issues when using cacheOnLoad with masks
+			if (_cacheOnLoad)
 			{
 				for (i in 0...frame.duration)
 					frame._bakeFrame(i);
