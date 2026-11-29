@@ -36,6 +36,7 @@ import animate.internal.elements.AtlasInstance.BakedInstance;
 import flixel.util.FlxColor;
 #end
 
+// TODO: make renderer use textures instead of full bitmaps
 #if !flash
 @:access(flixel.FlxCamera)
 @:access(flixel.graphics.frames.FlxFrame)
@@ -67,11 +68,11 @@ class FilterRenderer
 			return null;
 
 		var maskerBounds = maskerFrame.getBounds(currentFrame - maskerFrame.index);
-		if (maskerBounds.isEmpty)
+		if (maskerBounds.isEmpty) // Has no masker, render as normal
 			return null;
 
 		var maskedBounds = frame.getBounds(currentFrame - frame.index);
-		if (maskedBounds.isEmpty)
+		if (maskedBounds.isEmpty) // Empty instance, nothing to add here
 			return new AtlasInstance();
 
 		var masked:Null<BitmapData> = renderToBitmap((cam, mat) ->
@@ -82,6 +83,7 @@ class FilterRenderer
 				cam.canvas.graphics.__bounds = maskedBounds.copyToFlash(new Rectangle());
 		});
 
+		// Nothing was rendered on the mask
 		if (masked == null)
 			return new AtlasInstance();
 
@@ -97,6 +99,7 @@ class FilterRenderer
 		var intersectWidth = Math.min(maskerBounds.right, maskedBounds.right) - intersectX;
 		var intersectHeight = Math.min(maskerBounds.bottom, maskedBounds.bottom) - intersectY;
 
+		// copy masker channel
 		var rect = Rectangle.__pool.get();
 		rect.setTo(intersectX - maskerBounds.x, intersectY - maskerBounds.y, intersectWidth, intersectHeight);
 
@@ -115,11 +118,13 @@ class FilterRenderer
 
 		Rectangle.__pool.release(rect);
 
+		// create result masked atlas instance
 		var element = new BakedInstance();
 		element.frame = frame;
 		element.blend = blend;
 		element.matrix = new FlxMatrix(1, 0, 0, 1, intersectX, intersectY);
 
+		// we wont need to keep the masker anymore
 		FlxDestroyUtil.dispose(masker);
 
 		return element;
@@ -223,6 +228,7 @@ class FilterRenderer
 						copyBlur.blurY /= scale.y;
 						scaledFilters.push(copyBlur);
 
+						// value... fresh from my ass
 						final qualityFactor:Float = (quality == FilterQuality.HIGH) ? 1.25 : quality.getQualityFactor();
 						blur.blurX = Math.pow(blur.blurX, 0.85) / (scale.x * qualityFactor);
 						blur.blurY = Math.pow(blur.blurY, 0.85) / (scale.y * qualityFactor);
@@ -250,6 +256,7 @@ class FilterRenderer
 		frame.parent.destroyOnNoUse = false;
 		filterFrame(frame, filters);
 
+		// Small offset to account for pixel-innacuracies
 		var xOffset:Float = ((resultFilteredBounds.width * scale.x) - filteredBounds.width) / 2;
 		var yOffset:Float = ((resultFilteredBounds.height * scale.y) - filteredBounds.height) / 2;
 
@@ -273,10 +280,18 @@ class FilterRenderer
 		filterFrame.parent.bitmap = applyFilter(filterFrame.parent.bitmap, frame.parent.bitmap, filters, point);
 		filterFrame.frame = FlxRect.get(0, 0, filterFrame.parent.bitmap.width, filterFrame.parent.bitmap.height);
 
+		// Remove & replace the original bitmap
 		FlxDestroyUtil.dispose(frame.parent.bitmap);
 		filterFrame.copyTo(frame);
 	}
 
+	/**
+	 * Generates a new bitmap with filters from an input bitmap.
+	 * @param target Optional, the bitmap data to use for output
+	 * @param bitmap The input bitmap to use for filtering
+	 * @param filters Array of the filters to apply to the bitmap
+	 * @param point Optional, point used to offset the final rendered output
+	 */
 	public static function applyFilter(?target:BitmapData, bitmap:BitmapData, filters:Array<BitmapFilter>, ?point:Point):BitmapData
 	{
 		if (target == null)
@@ -423,6 +438,9 @@ class FilterRenderer
 		}
 		else
 		{
+			// TODO: this shit really confuses me, i gotta look into it
+			// I think the bitmapdata is still in the gpu so it isnt accesible in the cpu?
+			// But it doesnt happen for the color matrix filter, so... idk
 			bitmap = bitmap.clone();
 			bitmap.applyFilter(bitmap, bitmap.rect, point, filter);
 		}
@@ -460,6 +478,8 @@ class FilterRenderer
 		return renderer;
 	}
 	#else
+	// Basic Flash filter baking impl
+	// NOTE: this is NOWHERE near done lol, still needs some work, its not really a priority for me though
 	public static function bakeFilters(movieclip:MovieClipInstance, frameIndex:Int, filters:Array<BitmapFilter>, scale:FlxPoint,
 			quality:FilterQuality = MEDIUM):AtlasInstance
 	{
@@ -503,11 +523,11 @@ class FilterRenderer
 			return null;
 
 		var maskerBounds = maskerFrame.getBounds(currentFrame - maskerFrame.index);
-		if (maskerBounds.isEmpty)
+		if (maskerBounds.isEmpty) // Has no masker, render as normal
 			return null;
 
 		var maskedBounds = frame.getBounds(currentFrame - frame.index);
-		if (maskedBounds.isEmpty)
+		if (maskedBounds.isEmpty) // Empty instance, nothing to add here
 			return new AtlasInstance();
 
 		var masker = getBitmap((cam, mat) -> maskerFrame._drawElements(cam, currentFrame, mat, null, NORMAL, false, null), maskerBounds);
@@ -681,6 +701,7 @@ class CamPool extends FlxCamera implements IFlxPooled
 		pixelPerfectRender = true;
 	}
 
+	// TODO: use this as a replacement of Frame.__isDirtyCall
 	public static function getForBounds(rect:FlxRect)
 	{
 		var cam = get();

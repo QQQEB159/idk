@@ -111,29 +111,11 @@ class FlxAnimateFrames extends FlxAtlasFrames
 			return dictionary.get(name);
 		}
 
-		// 【oot-fix v7】先按完整名在符号表里找，命中就以完整名为键存起来。
-		// 原版这里只认 dictionary / _isInlined 分支，运行期表被清空后按完整名查不到，
-		// 于是掉进下面的短名兜底，把 "Duplicate Items Folder/Symbol 25" 顶成顶层 "Symbol 25"。
-		if (_symbolDictionary != null)
-		{
-			for (i in 0..._symbolDictionary.length)
-			{
-				var data = _symbolDictionary[i];
-				if (data.SN == name)
-				{
-					var tl = new Timeline(data.TL, this, name);
-					return setSymbol(name, new SymbolItem(tl));
-				}
-			}
-		}
-
-		// 只有当完整名在整个符号表里确实不存在时，才允许短名兜底
-		if (!_hasExactSymbol(name) && name.contains("/"))
-		{
-			final shortcut:String = name.split("/").pop();
-			if (dictionary.exists(shortcut))
-				return dictionary.get(shortcut);
-		}
+		// NOTE: never fall back to the part after the last "/".
+		// Symbols exported from a folder ("Duplicate Items Folder/Symbol 25") can share
+		// their short name with an unrelated top-level symbol ("Symbol 25"). Stripping the
+		// folder prefix silently binds the wrong symbol, and every matrix/mask/frame that
+		// gets computed from it is wrong too. Exact full names only.
 
 		if (_isInlined)
 		{
@@ -151,14 +133,11 @@ class FlxAnimateFrames extends FlxAtlasFrames
 				}
 			}
 		}
-		else
+		else if (librarySymbolExists(name))
 		{
-			if (_libraryList.contains(name))
-			{
-				var data:TimelineJson = Json.parse(getTextFromPath(path + "/LIBRARY/" + name + ".json"));
-				var timeline = new Timeline(data, this, name);
-				return setSymbol(null, new SymbolItem(timeline));
-			}
+			var data:TimelineJson = Json.parse(getTextFromPath(path + "/LIBRARY/" + name + ".json"));
+			var timeline = new Timeline(data, this, name);
+			return setSymbol(null, new SymbolItem(timeline));
 		}
 
 		for (collection in addedCollections)
@@ -167,8 +146,54 @@ class FlxAnimateFrames extends FlxAtlasFrames
 				return collection.dictionary.get(name);
 		}
 
-		FlxG.log.warn("SymbolItem with name " + '"$name"' + " doesn't exist.");
+		logMissingSymbol(name);
 		return null;
+	}
+
+	/**
+	 * Whether `LIBRARY/<name>.json` is both listed by the atlas and actually readable.
+	 * Listing and contents can disagree (stale index / partially copied assets), and
+	 * `getTextFromPath` throws when the file is missing, so both checks are needed
+	 * before a lazy load is attempted.
+	 */
+	function librarySymbolExists(name:String):Bool
+	{
+		return _libraryList != null && _libraryList.contains(name) && FlxAnimateAssets.exists(path + "/LIBRARY/" + name + ".json", TEXT);
+	}
+
+	/**
+	 * Logs a missing symbol without ever substituting another one.
+	 * Symbols exported from folders can share their short name with an unrelated
+	 * top-level symbol, so the candidates are printed for diagnostics only - binding one
+	 * of them is what produced the "wrong character" bug in the first place.
+	 */
+	function logMissingSymbol(name:String):Void
+	{
+		final short:String = name.split("/").pop();
+		final candidates:Array<String> = [];
+
+		if (dictionary != null)
+		{
+			for (known in dictionary.keys())
+			{
+				if (known != name && known.split("/").pop() == short && !candidates.contains(known))
+					candidates.push(known);
+			}
+		}
+
+		if (_symbolDictionary != null)
+		{
+			for (data in _symbolDictionary)
+			{
+				if (data.SN != null && data.SN != name && data.SN.split("/").pop() == short && !candidates.contains(data.SN))
+					candidates.push(data.SN);
+			}
+		}
+
+		if (candidates.length > 0)
+			FlxG.log.warn('SymbolItem "$name" doesn\'t exist. Symbols sharing its short name "$short": ${candidates.join(", ")} - not substituting them.');
+		else
+			FlxG.log.warn('SymbolItem "$name" doesn\'t exist.');
 	}
 
 	/**
@@ -179,28 +204,35 @@ class FlxAnimateFrames extends FlxAtlasFrames
 	 */
 	public function existsSymbol(name:String):Bool
 	{
-		final existsBasic:Bool = dictionary.exists(name) || _hasExactSymbol(name);
-		if (existsBasic)
+		if (dictionary.exists(name))
 			return true;
 
-		if (name.contains("/")) // Look for the shortcut name if the symbol is contained in a folder
+		// Same rule as getSymbol(): exact full name only, no folder-stripping.
+		// Also report symbols that exist in the atlas data but have not been instantiated
+		// yet, so getSymbol() can create them lazily under their full name.
+		if (_isInlined)
 		{
-			final shortcut:String = name.split("/").pop();
-			return dictionary.exists(shortcut);
+			var sd = _symbolDictionary;
+			if (sd != null)
+			{
+				for (i in 0...sd.length)
+				{
+					if (sd[i].SN == name)
+						return true;
+				}
+			}
+		}
+		else if (librarySymbolExists(name))
+		{
+			return true;
 		}
 
-		return false;
-	}
-
-	function _hasExactSymbol(name:String):Bool   // 不能用 inline：Haxe 要求 inline 函数只有一个 return 结尾
-	{
-		if (_symbolDictionary == null)
-			return false;
-		for (i in 0..._symbolDictionary.length)
+		for (collection in addedCollections)
 		{
-			if (_symbolDictionary[i].SN == name)
+			if (collection.dictionary.exists(name))
 				return true;
 		}
+
 		return false;
 	}
 
@@ -435,11 +467,11 @@ class FlxAnimateFrames extends FlxAtlasFrames
 		var stageInstance:Null<SymbolInstanceJson> = animData.AN.STI;
 		frames.matrix = (stageInstance != null) ? stageInstance.MX.toMatrix() : new FlxMatrix();
 
-		// clear the temp data crap
-		// 【oot-fix v7】_symbolDictionary 不能清：运行期还要靠它按完整名解析符号，
-		// 清了以后带 folder 前缀的符号就会走短名兜底、被同名顶层符号顶掉。
-		// frames._symbolDictionary = null;
-		frames._libraryList = [];
+		// Only the parse-time settings are temp data.
+		// _symbolDictionary and _libraryList must survive: they are the source getSymbol()
+		// and existsSymbol() use to create symbols lazily whenever a nested symbol is
+		// resolved later (SymbolInstance.getBounds() does exactly that every frame).
+		// Clearing them is what made exact full-name lookups fail after loading.
 		frames._settings = null;
 
 		_cachedAtlases.set(path, frames);

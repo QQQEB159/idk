@@ -89,6 +89,12 @@ class SymbolInstance extends AnimateElement<SymbolInstanceJson>
 		_setColorTransform(color.redFloat, color.greenFloat, color.blueFloat, 1, 0, 0, 0, 0);
 	}
 
+	/**
+	 * Returns the timeline frame index needed to be rendered at a specific frame, while taking loop types into consideration.
+	 * @param index 		Index of the timeline to render.
+	 * @param frameIndex 	Optional, relative frame index of the current keyframe the symbol instance is stored at.
+	 * @return				Found frame index for rendering at a specific frame.
+	 */
 	public function getFrameIndex(index:Int, frameIndex:Int = 0):Int
 	{
 		var frameIndex = firstFrame + (index - frameIndex);
@@ -107,6 +113,10 @@ class SymbolInstance extends AnimateElement<SymbolInstanceJson>
 		return frameIndex;
 	}
 
+	/**
+	 * Method used internally to check if a symbol has simple rendering (one frame).
+	 * @return If the symbol has simple rendering or not.
+	 */
 	public function isSimpleSymbol():Bool
 	{
 		var timeline = libraryItem.timeline;
@@ -117,6 +127,8 @@ class SymbolInstance extends AnimateElement<SymbolInstanceJson>
 		if (loopType == SINGLE_FRAME)
 			return true;
 
+		// TODO: more indepth check through layers
+
 		return false;
 	}
 
@@ -124,9 +136,18 @@ class SymbolInstance extends AnimateElement<SymbolInstanceJson>
 
 	override function getBounds(frameIndex:Int, ?rect:FlxRect, ?matrix:FlxMatrix, ?includeFilters:Bool = true, ?useCachedBounds:Bool = false):FlxRect
 	{
+		// TODO: look into this
+		// Patch-on fix for a really weird fucking bug
 		if (libraryItem != null && libraryItem.timeline.parent.existsSymbol(symbolName))
-			libraryItem = libraryItem.timeline.parent.getSymbol(symbolName);
+		{
+			// Only overwrite when the exact-name lookup really produced a symbol: assigning
+			// null here would leave the instance pointing at nothing for the rest of the frame.
+			final resolved = libraryItem.timeline.parent.getSymbol(symbolName);
+			if (resolved != null)
+				libraryItem = resolved;
+		}
 
+		// Prepare the bounds matrix
 		var targetMatrix:FlxMatrix;
 		if (matrix != null)
 		{
@@ -139,13 +160,14 @@ class SymbolInstance extends AnimateElement<SymbolInstanceJson>
 			targetMatrix = this.matrix;
 		}
 
+		// Get the bounds of the symbol item timeline
 		return libraryItem.timeline.getBounds(getFrameIndex(frameIndex, 0), null, rect, targetMatrix, includeFilters, useCachedBounds);
 	}
 
 	override function draw(camera:FlxCamera, index:Int, frameIndex:Int, parentMatrix:FlxMatrix, ?transform:ColorTransform, ?blend:BlendMode,
 			?antialiasing:Bool, ?shader:FlxShader):Void
 	{
-		if (isColored)
+		if (isColored) // Concat symbol's color to the current color transform
 		{
 			var t = this.transform;
 
@@ -227,4 +249,14 @@ enum abstract LoopType(Int) to Int
 	var LOOP;
 	var PLAY_ONCE;
 	var SINGLE_FRAME;
+
+	public function toString():String
+	{
+		return switch (cast this : LoopType)
+		{
+			case LOOP: "loop";
+			case PLAY_ONCE: "play_once";
+			case SINGLE_FRAME: "single_frame";
+		}
+	}
 }
